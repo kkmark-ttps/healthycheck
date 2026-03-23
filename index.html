@@ -1,0 +1,633 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>健康週報分析系統</title>
+    <!-- 載入 Tailwind CSS 樣式 -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <!-- 載入 圖示套件 -->
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <!-- 載入 圖表套件 -->
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- 載入 PDF 解析套件 -->
+    <script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js"></script>
+    <script>
+        // 設定 PDF worker
+        pdfjsLib.GlobalWorkerOptions.workerSrc = 'https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js';
+    </script>
+    <style>
+        body { font-family: 'Segoe UI', Tahoma, Geneva, Verdana, sans-serif; }
+        .hidden { display: none !important; }
+        /* 拖曳時的發光效果 */
+        .drag-over { border-color: #10B981 !important; background-color: #ECFDF5 !important; }
+    </style>
+</head>
+<body class="bg-slate-50 text-slate-800 min-h-screen pb-20">
+
+    <!-- 視圖 1：上傳與輸入畫面 -->
+    <div id="upload-view" class="p-6">
+        <div class="max-w-4xl mx-auto bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden">
+            <div class="p-8 bg-emerald-600 text-white text-center">
+                <h1 class="text-3xl font-bold mb-2 flex items-center justify-center gap-2">
+                    <i data-lucide="heart-pulse" class="w-8 h-8"></i>
+                    健康週報分析系統
+                </h1>
+                <p class="text-emerald-100">一鍵解析家長檢核表，快速掌握全班健康狀態與未交名單</p>
+            </div>
+            
+            <div class="p-8 space-y-6">
+                <div class="grid grid-cols-1 md:grid-cols-2 gap-6">
+                    <!-- 方法一：貼上 -->
+                    <div class="border-2 border-dashed border-slate-300 rounded-xl p-6 hover:border-emerald-500 transition-colors bg-slate-50">
+                        <div class="flex items-center gap-3 mb-4 text-emerald-700 font-semibold">
+                            <i data-lucide="file-spreadsheet"></i>
+                            <h3>方法一：從表單 Excel 複製貼上</h3>
+                        </div>
+                        <textarea id="paste-area" class="w-full h-40 p-3 border border-slate-200 rounded-lg focus:ring-2 focus:ring-emerald-500 focus:outline-none text-sm text-slate-600 mb-4" placeholder="請選取包含標題列的資料範圍，按下 Ctrl+C 複製，然後在這裡貼上..."></textarea>
+                        <button id="btn-analyze-text" class="w-full bg-emerald-600 hover:bg-emerald-700 text-white font-medium py-2.5 rounded-lg transition-colors disabled:opacity-50">
+                            開始分析資料
+                        </button>
+                    </div>
+
+                    <!-- 方法二：拖曳/上傳 -->
+                    <div id="drop-zone" class="border-2 border-dashed border-slate-300 rounded-xl p-6 flex flex-col items-center justify-center hover:border-emerald-500 transition-colors bg-slate-50 relative">
+                        <div id="upload-normal-state" class="flex flex-col items-center w-full">
+                            <i id="upload-icon" data-lucide="upload-cloud" class="w-12 h-12 text-slate-400 mb-4 transition-colors"></i>
+                            <h3 class="text-slate-700 font-semibold mb-2 text-center">方法二：上傳或拖曳 CSV / PDF</h3>
+                            <p class="text-slate-500 text-sm text-center mb-6">已支援自動修復 Excel 匯出的亂碼問題</p>
+                            <label class="cursor-pointer bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 font-medium py-2.5 px-6 rounded-lg transition-colors shadow-sm">
+                                選擇檔案
+                                <input type="file" id="file-input" accept=".csv, .pdf, .txt" class="hidden" />
+                            </label>
+                        </div>
+                        <div id="upload-loading-state" class="hidden flex-col items-center justify-center text-emerald-600 w-full py-8">
+                            <i data-lucide="refresh-cw" class="w-12 h-12 animate-spin mb-4"></i>
+                            <p class="font-semibold" id="loading-text">正在解析檔案...</p>
+                        </div>
+                    </div>
+                </div>
+
+                <!-- 錯誤訊息 -->
+                <div id="error-message" class="hidden bg-rose-50 text-rose-700 p-4 rounded-lg flex items-center gap-3 border border-rose-200 mt-4">
+                    <i data-lucide="alert-triangle" class="flex-shrink-0"></i>
+                    <p class="text-sm font-medium" id="error-text"></p>
+                </div>
+
+                <div class="flex items-center justify-center pt-4 border-t border-slate-100">
+                    <p class="text-slate-500 text-sm mr-4">想先看看系統長怎樣？</p>
+                    <button id="btn-load-sample" class="text-emerald-600 hover:text-emerald-800 font-medium text-sm flex items-center gap-1 bg-emerald-50 px-3 py-1.5 rounded-full">
+                        載入範例資料測試
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 視圖 2：儀表板畫面 -->
+    <div id="dashboard-view" class="hidden p-4 md:p-6 max-w-6xl mx-auto space-y-6">
+        
+        <!-- Header -->
+        <div class="flex flex-col md:flex-row justify-between items-start md:items-center bg-white p-5 rounded-xl shadow-sm border border-slate-200">
+            <div>
+                <h1 class="text-2xl font-bold text-slate-800 flex items-center gap-2">
+                    <i data-lucide="heart-pulse" class="text-emerald-600"></i>
+                    本週健康狀態總覽
+                </h1>
+                <div class="flex items-center gap-4 mt-2">
+                    <span class="text-slate-500 text-sm">已收件：<strong id="stat-received" class="text-emerald-600 text-lg">0</strong> 份</span>
+                    <span class="text-slate-500 text-sm">未交：<strong id="stat-missing" class="text-red-500 text-lg">0</strong> 人</span>
+                    <div class="flex items-center gap-2 border-l border-slate-200 pl-4">
+                        <label class="text-sm text-slate-500">設定全班人數:</label>
+                        <input type="number" id="input-class-size" value="30" min="1" max="100" class="w-16 p-1 text-sm border border-slate-300 rounded focus:outline-none focus:ring-1 focus:ring-emerald-500">
+                    </div>
+                </div>
+            </div>
+            <button id="btn-reset" class="mt-4 md:mt-0 flex items-center gap-2 text-sm text-slate-600 bg-slate-100 hover:bg-slate-200 px-4 py-2 rounded-lg transition-colors font-medium">
+                <i data-lucide="refresh-cw" class="w-4 h-4"></i>
+                匯入新資料
+            </button>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            <div class="lg:col-span-2 space-y-6">
+                <!-- 示警名單 -->
+                <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+                    <div class="bg-rose-50 border-b border-rose-100 p-4 flex justify-between items-center">
+                        <h2 class="text-lg font-bold text-rose-800 flex items-center gap-2">
+                            <i data-lucide="alert-triangle" class="w-5 h-5"></i>
+                            需要關注學生 (<span id="alert-count">0</span>人)
+                        </h2>
+                    </div>
+                    <div id="alert-container" class="p-4 grid gap-3">
+                        <!-- 動態插入 -->
+                    </div>
+                </div>
+
+                <!-- 家長回饋 -->
+                <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+                    <div class="bg-blue-50 border-b border-blue-100 p-4">
+                        <h2 class="text-lg font-bold text-blue-800 flex items-center gap-2">
+                            <i data-lucide="message-square" class="w-5 h-5"></i>
+                            家長特別回饋 (<span id="feedback-count">0</span>則)
+                        </h2>
+                    </div>
+                    <div id="feedback-container" class="p-4 space-y-3">
+                        <!-- 動態插入 -->
+                    </div>
+                </div>
+            </div>
+
+            <!-- 側邊欄：圖表與未交清單 -->
+            <div class="space-y-6">
+                <!-- 未交清單 -->
+                <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden">
+                    <div class="bg-slate-100 border-b border-slate-200 p-4">
+                        <h2 class="text-lg font-bold text-slate-700 flex items-center gap-2">
+                            <i data-lucide="search" class="w-5 h-5"></i>
+                            未填寫座號清單
+                        </h2>
+                    </div>
+                    <div id="missing-container" class="p-4 flex flex-wrap gap-2">
+                        <!-- 動態插入 -->
+                    </div>
+                </div>
+
+                <!-- 運動圖表 -->
+                <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
+                    <h3 class="font-bold text-slate-700 mb-4 text-center">全班運動時數分佈</h3>
+                    <div class="h-48 relative">
+                        <canvas id="chart-exercise"></canvas>
+                    </div>
+                </div>
+
+                <!-- 飲水圖表 -->
+                <div class="bg-white rounded-xl shadow-sm border border-slate-200 p-4">
+                    <h3 class="font-bold text-slate-700 mb-4 text-center">全班飲水習慣分佈</h3>
+                    <div class="h-48 relative">
+                        <canvas id="chart-water"></canvas>
+                    </div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 總表 -->
+        <div class="bg-white rounded-xl shadow-sm border border-slate-200 overflow-hidden mt-6">
+            <div class="bg-slate-50 border-b border-slate-200 p-4">
+                <h2 class="text-lg font-bold text-slate-800 flex items-center gap-2">
+                    <i data-lucide="table" class="w-5 h-5 text-blue-600"></i>
+                    每位學生詳細實踐狀況
+                </h2>
+            </div>
+            <div class="overflow-x-auto">
+                <table class="w-full text-left border-collapse min-w-[900px]">
+                    <thead>
+                        <tr class="bg-slate-100 text-slate-600 text-sm border-b border-slate-200">
+                            <th class="p-3 font-medium text-center w-16">座號</th>
+                            <th class="p-3 font-medium w-24">姓名</th>
+                            <th class="p-3 font-medium">運動時數</th>
+                            <th class="p-3 font-medium">飲水習慣</th>
+                            <th class="p-3 font-medium">含糖飲料</th>
+                            <th class="p-3 font-medium">蔬果攝取</th>
+                            <th class="p-3 font-medium">份量控制</th>
+                            <th class="p-3 font-medium">親師協力</th>
+                        </tr>
+                    </thead>
+                    <tbody id="table-body" class="divide-y divide-slate-100">
+                        <!-- 動態插入 -->
+                    </tbody>
+                </table>
+            </div>
+        </div>
+    </div>
+
+    <!-- JavaScript 邏輯 -->
+    <script>
+        // 初始化 Icons
+        lucide.createIcons();
+
+        // --- 全域變數 ---
+        let currentRawData = [];
+        let classSize = 30;
+        let chartInstances = {};
+        const CHART_COLORS = ['#10B981', '#F59E0B', '#EF4444', '#3B82F6', '#8B5CF6'];
+
+        const SAMPLE_DATA = `時間戳記,週次,座號,姓名,運動時數,飲水習慣,含糖飲料,蔬果攝取,份量控制,親師協力指數,家長回饋
+2026-03-13 17:34:36,第1週,19,萬芮羽,未達 150 分鐘,"有喝，但未達 1500cc",每週 2-3 次,天天五蔬果,三餐定時定量,5分：積極陪伴與實踐,
+2026-03-13 19:14:50,第1週,5,陳奕安,150 - 200 分鐘,每天喝足 1500cc 以上,幾乎不喝,天天五蔬果,三餐定時定量,5分：積極陪伴與實踐,"奕安很願意吃五蔬果，繼續保持！"
+2026-03-13 20:37:59,第1週,18,張莘糖,未達 150 分鐘,"有喝，但未達 1500cc",幾乎不喝,天天五蔬果,三餐定時定量,5分：積極陪伴與實踐,"希望老師幫忙提醒喝水，謝謝🙏🏻"
+2026-03-15 19:12:04,第1週,14,張芷妤,150 - 200 分鐘,每天喝足 1500cc 以上,幾乎不喝,"偶爾吃，份量不足","普通，偶爾控制不佳",3分：偶爾提醒,
+2026-03-15 19:32:35,第1週,10,王珮瑄,200 分鐘以上,"有喝，但未達 1500cc",每週 2-3 次,"挑食，很少吃蔬果","普通，偶爾控制不佳",5分：積極陪伴與實踐,
+2026-03-15 19:43:10,第1週,11,柯凱紘,200 分鐘以上,"有喝，但未達 1500cc",幾乎不喝,天天五蔬果,三餐定時定量,5分：積極陪伴與實踐,
+2026-03-16 08:12:00,第1週,3,李大明,未達 150 分鐘,幾乎不喝,每天 1 杯以上,"挑食，很少吃蔬果",經常吃過量/太少,2分：較少參與,"孩子這週感冒，作息比較亂"`;
+
+        // --- 核心解析函式 ---
+        function parseCSV(text) {
+            const result = [];
+            let currentLine = [];
+            let currentValue = '';
+            let inQuotes = false;
+            for (let i = 0; i < text.length; i++) {
+                const char = text[i];
+                if (inQuotes) {
+                    if (char === '"') {
+                        if (text[i + 1] === '"') { currentValue += '"'; i++; } 
+                        else { inQuotes = false; }
+                    } else { currentValue += char; }
+                } else {
+                    if (char === '"') { inQuotes = true; } 
+                    else if (char === ',') { currentLine.push(currentValue); currentValue = ''; } 
+                    else if (char === '\n' || char === '\r') {
+                        if (char === '\r' && text[i + 1] === '\n') i++;
+                        currentLine.push(currentValue); result.push(currentLine);
+                        currentLine = []; currentValue = '';
+                    } else { currentValue += char; }
+                }
+            }
+            if (currentValue !== '' || currentLine.length > 0) {
+                currentLine.push(currentValue); result.push(currentLine);
+            }
+            if (result.length < 2) return [];
+            const headers = result[0].map(h => h.trim());
+            return result.slice(1).filter(row => row.join('').trim() !== '').map(row => {
+                return headers.reduce((obj, header, index) => {
+                    obj[header] = (row[index] || '').trim(); return obj;
+                }, {});
+            });
+        }
+
+        function parseTSV(text) {
+            const lines = text.split('\n').filter(l => l.trim() !== '');
+            if (lines.length === 0) return [];
+            const headers = lines[0].split('\t').map(h => h.trim());
+            return lines.slice(1).map(line => {
+                const values = line.split('\t').map(v => v.trim());
+                return headers.reduce((obj, header, i) => {
+                    obj[header] = values[i] || ''; return obj;
+                }, {});
+            });
+        }
+
+        async function extractTextFromPDF(arrayBuffer) {
+            const pdf = await pdfjsLib.getDocument({ data: arrayBuffer }).promise;
+            let fullText = '';
+            for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+                const page = await pdf.getPage(pageNum);
+                const textContent = await page.getTextContent();
+                const rows = {};
+                textContent.items.forEach(item => {
+                    const y = Math.round(item.transform[5] / 5) * 5; 
+                    if (!rows[y]) rows[y] = [];
+                    rows[y].push(item);
+                });
+                const sortedY = Object.keys(rows).sort((a, b) => Number(b) - Number(a));
+                sortedY.forEach(y => {
+                    rows[y].sort((a, b) => a.transform[4] - b.transform[4]);
+                    const rowText = rows[y].map(item => item.str).join('\t');
+                    fullText += rowText + '\n';
+                });
+            }
+            return fullText;
+        }
+
+        // --- UI 互動邏輯 ---
+        const elUploadView = document.getElementById('upload-view');
+        const elDashboardView = document.getElementById('dashboard-view');
+        const elErrorMsg = document.getElementById('error-message');
+        const elErrorText = document.getElementById('error-text');
+        const elDropZone = document.getElementById('drop-zone');
+        const elUploadNormal = document.getElementById('upload-normal-state');
+        const elUploadLoading = document.getElementById('upload-loading-state');
+        const pasteArea = document.getElementById('paste-area');
+        
+        function showError(msg) {
+            elErrorText.innerText = msg;
+            elErrorMsg.classList.remove('hidden');
+        }
+        function hideError() {
+            elErrorMsg.classList.add('hidden');
+        }
+        function setLoading(isLoading) {
+            if(isLoading) {
+                elUploadNormal.classList.add('hidden');
+                elUploadLoading.classList.remove('hidden');
+                elDropZone.classList.remove('hover:border-emerald-500');
+            } else {
+                elUploadNormal.classList.remove('hidden');
+                elUploadLoading.classList.add('hidden');
+                elDropZone.classList.add('hover:border-emerald-500');
+            }
+        }
+
+        // 貼上文字分析
+        document.getElementById('btn-analyze-text').addEventListener('click', () => {
+            const text = pasteArea.value.trim();
+            if(!text) return;
+            hideError();
+            setLoading(true);
+            setTimeout(() => {
+                const commaCount = (text.match(/,/g) || []).length;
+                const tabCount = (text.match(/\t/g) || []).length;
+                const parsed = (tabCount > commaCount) ? parseTSV(text) : parseCSV(text);
+                
+                if (parsed.length > 0) {
+                    currentRawData = parsed;
+                    renderDashboard();
+                } else {
+                    showError("讀取不到資料，請確認格式是否正確。");
+                }
+                setLoading(false);
+            }, 300);
+        });
+
+        // 範例資料
+        document.getElementById('btn-load-sample').addEventListener('click', () => {
+            hideError();
+            currentRawData = parseCSV(SAMPLE_DATA);
+            renderDashboard();
+        });
+
+        // 重置
+        document.getElementById('btn-reset').addEventListener('click', () => {
+            currentRawData = [];
+            pasteArea.value = '';
+            document.getElementById('file-input').value = '';
+            elDashboardView.classList.add('hidden');
+            elUploadView.classList.remove('hidden');
+        });
+
+        // 檔案處理
+        async function processFile(file) {
+            if (!file) return;
+            hideError();
+            setLoading(true);
+            
+            try {
+                const arrayBuffer = await file.arrayBuffer();
+
+                if (file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf') {
+                    const extractedText = await extractTextFromPDF(arrayBuffer);
+                    const parsed = parseTSV(extractedText);
+                    if (parsed.length === 0) throw new Error("無效的資料格式");
+                    currentRawData = parsed;
+                    renderDashboard();
+                    setLoading(false);
+                    return;
+                }
+
+                let text = new TextDecoder('utf-8').decode(arrayBuffer);
+                if (text.includes('')) { // 偵測 Big5 亂碼
+                    text = new TextDecoder('big5').decode(arrayBuffer);
+                }
+
+                setTimeout(() => {
+                    const commaCount = (text.match(/,/g) || []).length;
+                    const tabCount = (text.match(/\t/g) || []).length;
+                    const parsed = (commaCount > tabCount) ? parseCSV(text) : parseTSV(text);
+                    
+                    if (parsed.length === 0) {
+                        showError('讀取不到資料，請確認檔案格式或內容是否正確。');
+                    } else {
+                        currentRawData = parsed;
+                        renderDashboard();
+                    }
+                    setLoading(false);
+                }, 100);
+
+            } catch (err) {
+                console.error(err);
+                showError('檔案解析失敗，可能是檔案損毀或格式不支援。');
+                setLoading(false);
+            }
+        }
+
+        // 檔案上傳事件
+        document.getElementById('file-input').addEventListener('change', (e) => {
+            processFile(e.target.files[0]);
+        });
+
+        // 拖曳事件
+        elDropZone.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            elDropZone.classList.add('drag-over');
+            document.getElementById('upload-icon').classList.add('text-emerald-500');
+        });
+        elDropZone.addEventListener('dragleave', (e) => {
+            e.preventDefault();
+            elDropZone.classList.remove('drag-over');
+            document.getElementById('upload-icon').classList.remove('text-emerald-500');
+        });
+        elDropZone.addEventListener('drop', (e) => {
+            e.preventDefault();
+            elDropZone.classList.remove('drag-over');
+            document.getElementById('upload-icon').classList.remove('text-emerald-500');
+            processFile(e.dataTransfer.files[0]);
+        });
+
+        // --- 狀態與渲染邏輯 ---
+        function getStatusColor(category, value) {
+            if (!value) return 'bg-slate-100 text-slate-500 border border-slate-200';
+            const val = value.toString();
+            
+            const red = 'bg-rose-100 text-rose-700 font-medium border border-rose-200';
+            const yellow = 'bg-amber-100 text-amber-800 font-medium border border-amber-200';
+            const green = 'bg-emerald-100 text-emerald-800 font-medium border border-emerald-200';
+
+            if (category === '運動時數') {
+                if (val.includes('未達')) return red;
+                if (val.includes('150 - 200')) return yellow;
+                return green;
+            }
+            if (category === '飲水習慣') {
+                if (val.includes('幾乎不喝')) return red;
+                if (val.includes('未達 1500cc')) return yellow;
+                return green;
+            }
+            if (category === '含糖飲料') {
+                if (val.includes('每天') || val.includes('4-6')) return red;
+                if (val.includes('2-3') || val.includes('1次')) return yellow;
+                return green;
+            }
+            if (category === '蔬果攝取') {
+                if (val.includes('挑食') || val.includes('幾乎不吃')) return red;
+                if (val.includes('不足') || val.includes('偶爾')) return yellow;
+                return green;
+            }
+            if (category === '份量控制') {
+                if (val.includes('經常') || val.includes('過量') || val.includes('太少')) return red;
+                if (val.includes('普通') || val.includes('偶爾')) return yellow;
+                return green;
+            }
+            if (category === '親師協力指數') {
+                if (val.includes('1分') || val.includes('2分')) return red;
+                if (val.includes('3分')) return yellow;
+                return green;
+            }
+            return 'bg-slate-100 text-slate-700 border border-slate-200';
+        }
+
+        // 當輸入框改變人數時重新渲染
+        document.getElementById('input-class-size').addEventListener('change', (e) => {
+            classSize = parseInt(e.target.value) || 30;
+            renderDashboard(false); // 不重建圖表，只更新名單
+        });
+
+        function renderDashboard(fullRender = true) {
+            if(currentRawData.length === 0) return;
+
+            let alertList = [];
+            let feedbackList = [];
+            let presentSeats = new Set();
+            let stats = { exercise: {}, water: {}, sugar: {} };
+
+            currentRawData.forEach(row => {
+                const seatNo = parseInt(row['座號']);
+                if (!isNaN(seatNo)) presentSeats.add(seatNo);
+
+                const name = row['姓名'] || '未知';
+                let alertReasons = [];
+
+                if (row['運動時數'] && row['運動時數'].includes('未達 150')) alertReasons.push({ type: '運動', msg: row['運動時數'], level: 'red' });
+                
+                if (row['飲水習慣']) {
+                    if (row['飲水習慣'].includes('幾乎不喝')) alertReasons.push({ type: '飲水', msg: row['飲水習慣'], level: 'red' });
+                    else if (row['飲水習慣'].includes('未達 1500cc')) alertReasons.push({ type: '飲水', msg: row['飲水習慣'], level: 'yellow' });
+                }
+                if (row['含糖飲料']) {
+                    if (row['含糖飲料'].includes('每天')) alertReasons.push({ type: '含糖', msg: row['含糖飲料'], level: 'red' });
+                    else if (row['含糖飲料'].includes('4-6 次')) alertReasons.push({ type: '含糖', msg: row['含糖飲料'], level: 'yellow' });
+                }
+                if (row['蔬果攝取']) {
+                    if (row['蔬果攝取'].includes('挑食') || row['蔬果攝取'].includes('幾乎不吃')) alertReasons.push({ type: '蔬果', msg: row['蔬果攝取'], level: 'red' });
+                    else if (row['蔬果攝取'].includes('不足')) alertReasons.push({ type: '蔬果', msg: row['蔬果攝取'], level: 'yellow' });
+                }
+                if (row['份量控制'] && (row['份量控制'].includes('控制不佳') || row['份量控制'].includes('過量'))) alertReasons.push({ type: '飲食', msg: row['份量控制'], level: 'yellow' });
+                if (row['親師協力指數'] && (row['親師協力指數'].includes('1分') || row['親師協力指數'].includes('2分') || row['親師協力指數'].includes('3分'))) alertReasons.push({ type: '家長參與', msg: row['親師協力指數'], level: 'red' });
+
+                if (alertReasons.length > 0) alertList.push({ ...row, _name: name, _seat: seatNo, _reasons: alertReasons });
+                if (row['家長回饋'] && row['家長回饋'].trim() !== '') feedbackList.push({ name, seat: seatNo, msg: row['家長回饋'] });
+
+                const ex = row['運動時數'] || '未知'; stats.exercise[ex] = (stats.exercise[ex] || 0) + 1;
+                const wa = row['飲水習慣'] || '未知'; stats.water[wa] = (stats.water[wa] || 0) + 1;
+                const su = row['含糖飲料'] || '未知'; stats.sugar[su] = (stats.sugar[su] || 0) + 1;
+            });
+
+            let missingSeats = [];
+            for (let i = 1; i <= classSize; i++) {
+                if (!presentSeats.has(i)) missingSeats.push(i);
+            }
+
+            alertList.sort((a, b) => {
+                const aReds = a._reasons.filter(r => r.level === 'red').length;
+                const bReds = b._reasons.filter(r => r.level === 'red').length;
+                return bReds - aReds || a._seat - b._seat;
+            });
+
+            // 更新頭部統計
+            document.getElementById('stat-received').innerText = presentSeats.size;
+            document.getElementById('stat-missing').innerText = missingSeats.length;
+            document.getElementById('alert-count').innerText = alertList.length;
+            document.getElementById('feedback-count').innerText = feedbackList.length;
+
+            // 渲染示警名單
+            const alertHtml = alertList.length === 0 
+                ? `<p class="text-slate-500 text-center py-8">目前沒有示警資料，全班狀況良好！</p>`
+                : alertList.map(s => `
+                    <div class="border border-slate-200 rounded-lg p-3 hover:border-rose-300 transition-colors bg-slate-50/50 flex flex-col sm:flex-row gap-4">
+                        <div class="flex-shrink-0 w-24">
+                            <div class="font-bold text-slate-800 text-lg">${s._name}</div>
+                            <div class="text-slate-500 text-sm">座號 ${s._seat}</div>
+                        </div>
+                        <div class="flex-grow flex flex-wrap gap-2 items-center">
+                            ${s._reasons.map(r => `
+                                <span class="px-2.5 py-1 rounded-md text-sm font-medium border ${r.level === 'red' ? 'bg-rose-100 text-rose-700 border-rose-200' : 'bg-amber-100 text-amber-800 border-amber-200'}">
+                                    ${r.type}: ${r.msg}
+                                </span>
+                            `).join('')}
+                        </div>
+                    </div>`).join('');
+            document.getElementById('alert-container').innerHTML = alertHtml;
+
+            // 渲染回饋
+            const fbHtml = feedbackList.length === 0
+                ? `<p class="text-slate-500 text-center py-4">本週無特別留言</p>`
+                : feedbackList.map(fb => `
+                    <div class="bg-slate-50 p-3 rounded-lg border border-slate-100">
+                        <div class="font-semibold text-slate-700 text-sm mb-1">${fb.seat}號 ${fb.name} 家長：</div>
+                        <div class="text-slate-600">${fb.msg}</div>
+                    </div>`).join('');
+            document.getElementById('feedback-container').innerHTML = fbHtml;
+
+            // 渲染未交
+            const missingHtml = missingSeats.length === 0
+                ? `<div class="text-center w-full py-6 text-emerald-600 font-medium flex flex-col items-center"><i data-lucide="check-circle" class="w-8 h-8 mb-2"></i>太棒了！全班皆已繳交</div>`
+                : missingSeats.map(seat => `<div class="w-10 h-10 rounded-full bg-slate-100 border border-slate-300 flex items-center justify-center text-slate-600 font-bold shadow-sm">${seat}</div>`).join('');
+            document.getElementById('missing-container').innerHTML = missingHtml;
+
+            // 渲染大表格
+            let tableHtml = '';
+            for (let i = 1; i <= classSize; i++) {
+                const record = currentRawData.find(r => parseInt(r['座號']) === i);
+                if (record) {
+                    tableHtml += `
+                        <tr class="hover:bg-slate-50 transition-colors">
+                            <td class="p-3 text-center font-bold text-slate-500">${i}</td>
+                            <td class="p-3 font-bold text-slate-700">${record['姓名'] || ''}</td>
+                            <td class="p-3"><span class="inline-block px-2.5 py-1 rounded-md text-xs whitespace-nowrap ${getStatusColor('運動時數', record['運動時數'])}">${record['運動時數'] || ''}</span></td>
+                            <td class="p-3"><span class="inline-block px-2.5 py-1 rounded-md text-xs whitespace-nowrap ${getStatusColor('飲水習慣', record['飲水習慣'])}">${record['飲水習慣'] || ''}</span></td>
+                            <td class="p-3"><span class="inline-block px-2.5 py-1 rounded-md text-xs whitespace-nowrap ${getStatusColor('含糖飲料', record['含糖飲料'])}">${record['含糖飲料'] || ''}</span></td>
+                            <td class="p-3"><span class="inline-block px-2.5 py-1 rounded-md text-xs whitespace-nowrap ${getStatusColor('蔬果攝取', record['蔬果攝取'])}">${record['蔬果攝取'] || ''}</span></td>
+                            <td class="p-3"><span class="inline-block px-2.5 py-1 rounded-md text-xs whitespace-nowrap ${getStatusColor('份量控制', record['份量控制'])}">${record['份量控制'] || ''}</span></td>
+                            <td class="p-3"><span class="inline-block px-2.5 py-1 rounded-md text-xs whitespace-nowrap ${getStatusColor('親師協力指數', record['親師協力指數'])}">${record['親師協力指數'] || ''}</span></td>
+                        </tr>`;
+                } else {
+                    tableHtml += `
+                        <tr class="hover:bg-slate-50 transition-colors">
+                            <td class="p-3 text-center font-bold text-slate-500">${i}</td>
+                            <td class="p-3 font-bold text-slate-700">未繳交</td>
+                            <td colSpan="6" class="p-3">
+                                <span class="inline-block px-3 py-1 bg-slate-100 text-slate-400 rounded-md text-sm font-medium border border-slate-200">尚未繳交表單</span>
+                            </td>
+                        </tr>`;
+                }
+            }
+            document.getElementById('table-body').innerHTML = tableHtml;
+
+            // 渲染圖表 (Chart.js)
+            if (fullRender) {
+                const formatChart = obj => Object.entries(obj).map(([label, val]) => ({label, val}));
+                renderPieChart('chart-exercise', formatChart(stats.exercise));
+                renderPieChart('chart-water', formatChart(stats.water));
+            }
+
+            // 切換視圖與重新繪製 Icon
+            elUploadView.classList.add('hidden');
+            elDashboardView.classList.remove('hidden');
+            lucide.createIcons();
+        }
+
+        function renderPieChart(canvasId, dataArr) {
+            const ctx = document.getElementById(canvasId).getContext('2d');
+            if(chartInstances[canvasId]) {
+                chartInstances[canvasId].destroy();
+            }
+            chartInstances[canvasId] = new Chart(ctx, {
+                type: 'pie',
+                data: {
+                    labels: dataArr.map(d => d.label),
+                    datasets: [{
+                        data: dataArr.map(d => d.val),
+                        backgroundColor: CHART_COLORS,
+                        borderWidth: 1
+                    }]
+                },
+                options: {
+                    responsive: true,
+                    maintainAspectRatio: false,
+                    plugins: { legend: { position: 'bottom' } }
+                }
+            });
+        }
+    </script>
+</body>
+</html>
